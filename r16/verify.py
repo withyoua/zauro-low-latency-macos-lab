@@ -7,7 +7,7 @@ arch, host, plugin, original, dest = sys.argv[1:]
 work = Path(dest).resolve()
 work.mkdir(parents=True, exist_ok=True)
 fixtures = Path(__file__).resolve().parent / 'fixtures'
-def render(module, tag, layout, case):
+def render(module, tag, layout, case, center_mode=3):
     n = 12 if layout == 5 else 14
     p = work / str(n) / case
     p.mkdir(parents=True, exist_ok=True)
@@ -17,7 +17,7 @@ def render(module, tag, layout, case):
     if au.exists():
         shutil.copyfile(au, p / 'signal.automation')
     (p / 'paced.txt').touch()
-    (p / 'cases').write_text(f'signal {tag} {layout} 3 256 0 1 0 2\n')
+    (p / 'cases').write_text(f'signal {tag} {layout} {center_mode} 256 0 1 0 2\n')
     subprocess.run(['/usr/bin/arch', '-' + arch, host, module, str(p), str(p / 'cases')],check=True,timeout=75)
     frames,delay,*_ = (p / (tag + '.meta')).read_text().splitlines()[0].split()
     y = np.fromfile(p / tag, '<f4').reshape(-1,n,256).transpose(1,0,2).reshape(n,-1)
