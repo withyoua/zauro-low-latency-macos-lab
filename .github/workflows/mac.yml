@@ -1,0 +1,48 @@
+name: Mac VST3 room comparison
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  render:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: Apple Silicon, runner: macos-15, arch: arm64}
+          - {label: Rosetta, runner: macos-15, arch: x86_64}
+          - {label: Intel, runner: macos-15-intel, arch: x86_64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch reference inputs and verify digest
+        env:
+          ROOM_TEST_INPUTS: ${{ secrets.ROOM_TEST_INPUTS }}
+        run: |
+          set -eu
+          curl --retry 2 --fail --silent --show-error --location "$ROOM_TEST_INPUTS" -o "$RUNNER_TEMP/inputs.tar"
+          echo "117d559e8cafc5968c5fe8ed6a22bf2293431b0cf94a66338b20ae7c2ba60119  $RUNNER_TEMP/inputs.tar" | shasum -a 256 -c -
+          tar -xf "$RUNNER_TEMP/inputs.tar"
+      - name: Prepare translated runner
+        if: matrix.label == 'Rosetta'
+        run: /usr/bin/arch -x86_64 /usr/bin/true || sudo /usr/sbin/softwareupdate --install-rosetta --agree-to-license
+      - name: Build universal plugin and file rack
+        run: |
+          bash r16/mac-build.sh > "$RUNNER_TEMP/build.log" 2>&1 || { tail -80 "$RUNNER_TEMP/build.log"; exit 1; }
+          shasum -a 256 staging/Library/Audio/Plug-Ins/VST3/*/Contents/MacOS/* | tee proof/plugin-sha256.txt
+      - name: Render and compare
+        env:
+          TEST_ARCH: ${{ matrix.arch }}
+          VECLIB_MAXIMUM_THREADS: 1
+        run: |
+          .test-venv/bin/python r16/compare_rooms.py "$TEST_ARCH" "$PWD/build-r16/WideRack_artefacts/Release/WideRack" "$PWD/staging/Library/Audio/Plug-Ins/VST3/zAuro Pro 2D-3D Upmixer 0.4.1 Low Latency.vst3" "$PWD/stock/zAuro Pro 2D-3D Upmixer.vst3" "$PWD/proof/results" > "$RUNNER_TEMP/render.log" 2>&1 || { tail -40 "$RUNNER_TEMP/render.log"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scores-${{ matrix.label }}
+          path: |
+            proof/results/scores.json
+            proof/plugin-sha256.txt
+          if-no-files-found: ignore
+
