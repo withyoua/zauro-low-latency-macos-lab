@@ -1,7 +1,9 @@
 """Test the plugin expanded from the installer, without an audio device."""
 import hashlib
+import subprocess
 import json
 import os
+import sys
 from pathlib import Path
 import numpy as np
 from verify import arch, plugin, original, fixtures, render, work, onsets
@@ -17,6 +19,17 @@ def main():
     name=Path(plugin).stem
     exe=Path(plugin)/"Contents"/"MacOS"/name
     data={"sha256":hashlib.sha256(exe.read_bytes()).hexdigest(),"host":arch,"rows":[],"controls":[]}
+    editors={}
+    for tag,module in (("stock",original),("candidate",plugin)):
+        log=work/(tag+"-editor.txt")
+        subprocess.run(["/usr/bin/arch","-"+arch,sys.argv[2],module,"--editor",str(log)],check=True,timeout=60)
+        owner,geometry=log.read_text().strip().splitlines()
+        if tag=="candidate" and "/Contents/Resources/Engine/" not in owner:
+            raise RuntimeError("Host was not given the embedded original editor")
+        editors[tag]={"owner":Path(owner).name,"geometry":geometry}
+    if editors["stock"]["geometry"]!=editors["candidate"]["geometry"]:
+        raise RuntimeError(f"Native editor geometry mismatch {editors}")
+    data["editors"]=editors
     errors=[]
     source=np.fromfile(fixtures/'probe.pcm','<f4').reshape(-1,2,256).transpose(1,0,2).reshape(2,-1)
     for layout in (5,6):

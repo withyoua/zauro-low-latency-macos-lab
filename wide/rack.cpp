@@ -5,6 +5,9 @@
 #include <sstream>
 #include <thread>
 using namespace juce;
+#if JUCE_MAC
+void checkNativeEditor(AudioPluginInstance&,const char*);
+#endif
 // Raw test files have block-major, planar float PCM. No audio device is opened.
 int main(int argc,char**argv){
  try{
@@ -12,6 +15,13 @@ int main(int argc,char**argv){
   ScopedJuceInitialiser_GUI init; VST3PluginFormat fmt; OwnedArray<PluginDescription> ds;
   fmt.findAllTypesForFile(ds,argv[1]);if(ds.size()!=1)throw std::runtime_error("scan failed");
   File dir=File::getCurrentWorkingDirectory().getChildFile(String::fromUTF8(argv[2]));
+  #if JUCE_MAC
+  if(String(argv[2])=="--editor"){
+   String error;auto instance=fmt.createInstanceFromDescription(*ds[0],48000,256,error);
+   if(!instance)throw std::runtime_error(error.toStdString());
+   checkNativeEditor(*instance,argv[3]);return 0;
+  }
+  #endif
   std::ifstream list(argv[3]);if(!list)throw std::runtime_error("manifest");
   std::string source,dest;int layout,mode,block;
   std::string line;

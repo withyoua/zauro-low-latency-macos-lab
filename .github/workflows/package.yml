@@ -83,22 +83,3 @@ jobs:
           path: |
             proof/release-check.json
             proof/pkg.sha256
-  package:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: encrypted-test-payload
-      - name: Extract the exact installer that passed
-        env:
-          TRANSFER_KEY: ${{ secrets.MAC_PACKAGE_TRANSFER }}
-        run: |
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -pass env:TRANSFER_KEY -in test-payload.enc -out "$RUNNER_TEMP/payload.tgz"
-          tar -xf "$RUNNER_TEMP/payload.tgz" ./installer.pkg
-          mv installer.pkg 'zAuro Pro 2D-3D Upmixer 0.4.1 Low Latency macOS Universal.pkg'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: zAuro-0.4.1-Low-Latency-macOS-Universal
-          path: '*.pkg'
-

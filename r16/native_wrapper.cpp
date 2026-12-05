@@ -12,6 +12,7 @@
 #include <dlfcn.h>
 #endif
 using namespace juce;
+extern "C" void* zauroHostedView(AudioPluginInstance*);
 
 namespace {
 File moduleDirectory(){
@@ -268,6 +269,7 @@ public:
    auto state=componentState(*xml);engine->setStateInformation(state.getData(),int(state.getSize()));
   }else engine->setStateInformation(bytes,n);
  }
+ void* originalEditor(){return zauroHostedView(engine.get());}
  bool hasEditor()const override{return engine&&engine->hasEditor();}
  AudioProcessorEditor* createEditor()override{return engine?new Panel(*this,*engine):nullptr;}
  AudioProcessorParameter* getBypassParameter()const override{return bypass;}
@@ -281,4 +283,5 @@ public:
  void changeProgramName(int i,const String& s)override{if(engine)engine->changeProgramName(i,s);}
 };
 }
+extern "C" void* zauroOriginalEditor(AudioProcessor* p){return static_cast<NativeAll*>(p)->originalEditor();}
 AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new NativeAll;}

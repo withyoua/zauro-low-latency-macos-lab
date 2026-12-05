@@ -14,6 +14,7 @@ mkdir -p "$root/proof" "$root/staging/Library/Audio/Plug-Ins/VST3" "$root/stock"
 git init -q JUCE
 git -C JUCE fetch -q --depth=1 https://github.com/juce-framework/JUCE.git 51a8a6d7aeae7326956d747737ccf1575e61e209
 git -C JUCE checkout -q FETCH_HEAD
+python3 r16/native_editor.py "$root/JUCE"
 cmake -S r16 -B build-r16 -G Xcode -DJUCE_DIR="$root/JUCE" '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
 cmake --build build-r16 --config Release --target NativeAll_VST3 WideRack --parallel 3
 product="$root/staging/Library/Audio/Plug-Ins/VST3/$outer.vst3"

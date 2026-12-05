@@ -22,3 +22,8 @@ juce_add_console_app(WideRack PRODUCT_NAME WideRack)
 target_sources(WideRack PRIVATE ../wide/rack.cpp)
 target_compile_definitions(WideRack PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
 target_link_libraries(WideRack PRIVATE juce::juce_audio_utils)
+
+if(APPLE)
+    target_sources(WideRack PRIVATE editor_probe.mm)
+    target_include_directories(WideRack PRIVATE "${JUCE_DIR}/modules/juce_audio_processors/format_types/VST3_SDK")
+endif()
