@@ -1,0 +1,73 @@
+name: macOS music recheck for identified ambience settings
+on: workflow_dispatch
+permissions:
+  contents: read
+  actions: read
+jobs:
+  screen:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Apple-Silicon, runner: macos-15, arch: arm64}
+          - {name: Rosetta, runner: macos-15, arch: x86_64}
+          - {name: Intel, runner: macos-15-intel, arch: x86_64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: diagnostic-rack
+          run-id: 47526414010
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: encrypted-test-payload
+          run-id: 47525919235
+          github-token: ${{ github.token }}
+      - name: Load fixed package and stock reference
+        env:
+          TRANSFER_KEY: ${{ secrets.MAC_PACKAGE_TRANSFER }}
+          ROOM_TEST_INPUTS: ${{ secrets.ROOM_TEST_INPUTS }}
+        run: |
+          set -e
+          mkdir -p qa stock proof
+          tar -xf matrix-harness.tgz -C qa
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -pass env:TRANSFER_KEY -in test-payload.enc -out "$RUNNER_TEMP/transfer.tgz"
+          tar -xf "$RUNNER_TEMP/transfer.tgz"
+          curl -fsSL --retry 2 "$ROOM_TEST_INPUTS" -o "$RUNNER_TEMP/in.tar"
+          echo "117d559e8cafc5968c5fe8ed6a22bf2293431b0cf94a66338b20ae7c2ba60119  $RUNNER_TEMP/in.tar" | shasum -a 256 -c -
+          tar -xf "$RUNNER_TEMP/in.tar" vendor/engine-0.4.1.tgz r16/fixtures/third.pcm r16/fixtures/qui.pcm
+          tar -xf vendor/engine-0.4.1.tgz -C stock
+          codesign --force --sign - "stock/zAuro Pro 2D-3D Upmixer.vst3"
+          pkgutil --expand-full installer.pkg extracted
+          shasum -a 256 installer.pkg | tee proof/pkg.sha256
+          python3 -m venv "$RUNNER_TEMP/env"
+          "$RUNNER_TEMP/env/bin/pip" -q install numpy
+      - name: Prepare translated execution
+        if: matrix.name == 'Rosetta'
+        run: /usr/bin/arch -x86_64 /usr/bin/true || sudo /usr/sbin/softwareupdate --install-rosetta --agree-to-license
+      - name: Render detached PCM
+        env:
+          TEST_ARCH: ${{ matrix.arch }}
+          TEST_ENV: ${{ matrix.name }}
+          VECLIB_MAXIMUM_THREADS: 1
+          OPENBLAS_NUM_THREADS: 1
+        run: |
+          product=$(find "$PWD/extracted" -type d -name 'zAuro Pro 2D-3D Upmixer 0.4.1 Low Latency.vst3' -print -quit)
+          codesign --verify --deep --strict "$product"
+          "$RUNNER_TEMP/env/bin/python" -u r16/room_music.py "$PWD/qa/WideRack" "$PWD/stock/zAuro Pro 2D-3D Upmixer.vst3" "$product" "$PWD/proof"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: room-music-${{ matrix.name }}
+          path: |
+            proof/*.csv
+            proof/*.json
+            proof/pkg.sha256
+          retention-days: 4
+
+
+
+
