@@ -36,7 +36,7 @@ jobs:
           TEST_ARCH: ${{ matrix.arch }}
           VECLIB_MAXIMUM_THREADS: 1
         run: |
-          .test-venv/bin/python r16/compare_rooms.py "$TEST_ARCH" "$PWD/build-r16/WideRack_artefacts/Release/WideRack" "$PWD/staging/Library/Audio/Plug-Ins/VST3/zAuro Pro 2D-3D Upmixer 0.4.1 Low Latency.vst3" "$PWD/stock/zAuro Pro 2D-3D Upmixer.vst3" "$PWD/proof/results" > "$RUNNER_TEMP/render.log" 2>&1 || { tail -40 "$RUNNER_TEMP/render.log"; exit 1; }
+          .test-venv/bin/python r16/transition_test.py "$TEST_ARCH" "$PWD/build-r16/WideRack_artefacts/Release/WideRack" "$PWD/staging/Library/Audio/Plug-Ins/VST3/zAuro Pro 2D-3D Upmixer 0.4.1 Low Latency.vst3" "$PWD/stock/zAuro Pro 2D-3D Upmixer.vst3" "$PWD/proof/results" > "$RUNNER_TEMP/render.log" 2>&1 || { tail -40 "$RUNNER_TEMP/render.log"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

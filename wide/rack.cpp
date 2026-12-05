@@ -85,6 +85,7 @@ int main(int argc,char**argv){
     if(paced)std::this_thread::sleep_until(playbackStart+std::chrono::microseconds(int64_t(frames)*1000000/rate));
    }
    if(times.empty()||!out)throw std::runtime_error("empty");
+   {std::ofstream trace(dir.getChildFile(dest+".timing").getFullPathName().toStdString(),std::ios::binary); trace.write(reinterpret_cast<const char*>(times.data()),static_cast<std::streamsize>(times.size()*sizeof(double)));}
    std::sort(times.begin(),times.end());
    std::ofstream meta(dir.getChildFile(dest+".meta").getFullPathName().toStdString());
    meta<<frames<<" "<<p->getLatencySamples()<<" "<<times[times.size()/2]<<" "<<times[times.size()*99/100]<<" "<<times.back()<<" "

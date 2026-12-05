@@ -41,7 +41,7 @@ class WarmFixed {
   SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
 #endif
   #if JUCE_MAC
-  if(juce::SystemStats::getEnvironmentVariable("ZAURO_ROOM_DIAG","0").getIntValue()&2) pthread_set_qos_class_self_np(QOS_CLASS_UTILITY,0);
+  if(juce::SystemStats::getEnvironmentVariable("ZAURO_ROOM_DIAG","0").getIntValue()==2) pthread_set_qos_class_self_np(QOS_CLASS_UTILITY,0);
   #endif
   uint64_t id=0;
   for(;;){

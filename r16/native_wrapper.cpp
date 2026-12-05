@@ -5,6 +5,7 @@
 #include "rear_predictor.hpp"
 #include "entry_reflections.hpp"
 #include "room_handoff.hpp"
+#include "fixed_room_transition.hpp"
 #if JUCE_WINDOWS
 #include <windows.h>
 #else
@@ -76,7 +77,7 @@ class NativeAll final:public AudioProcessor{
  AudioBuffer<float> standby, fixedHistory;
  int lastProcessedRoom=-1;
  int diag=0;
- std::unique_ptr<AudioPluginInstance> destinationB; RoomHandoff handoff;
+ std::unique_ptr<AudioPluginInstance> destinationB, destinationA; RoomHandoff handoff; FixedRoomTransition fixedRoomTransition;
  int writeIndex=0;
  float activeMix=0.0f;
  int selected=0;
@@ -97,7 +98,7 @@ class NativeAll final:public AudioProcessor{
   host.createNewChildElement("IComponent")->addTextElement(component.toBase64Encoding());
   copyXmlToBinary(host,result);return result;
  }
- int prepareRenderer(int family,int choice,double rate,int block,bool forB=false){
+ int prepareRenderer(int family,int choice,double rate,int block,int fixedRoom=-1){
   // Query a fresh original engine with the actual input buses and sample rate.
   auto probe=openEngine();if(!probe||!probe->setBusesLayout(getBusesLayout()))return -1;
   MemoryBlock bytes;engine->getStateInformation(bytes);
@@ -108,11 +109,11 @@ class NativeAll final:public AudioProcessor{
   auto state=getXmlFromBinary(bytes.getData(),int(bytes.getSize()));
   if(!state)return -1;
   auto* mode=state->getChildByAttribute("id","centerMode");if(!mode)return -1;
-  if(forB)state->getChildByAttribute("id","ambience")->setAttribute("value",.6875);
+  if(fixedRoom>=0)state->getChildByAttribute("id","ambience")->setAttribute("value",fixedRoom==1?.6875:.125);
   mode->setAttribute("value",choice);bytes=componentState(*state);
   probe->setStateInformation(bytes.getData(),int(bytes.getSize()));
   probe->setRateAndBufferSizeDetails(rate,block);probe->prepareToPlay(rate,block);
-  const int latency=probe->getLatencySamples();if(forB)destinationB=std::move(probe);else renderers[family]=std::move(probe);return latency;
+  const int latency=probe->getLatencySamples();if(fixedRoom==1)destinationB=std::move(probe);else if(fixedRoom==0)destinationA=std::move(probe);else renderers[family]=std::move(probe);return latency;
  }
  void updateDelay(){
   if(!ready||!center)return;
@@ -146,7 +147,7 @@ public:
  ~NativeAll()override{warm.stop();for(auto* p:getParameters())static_cast<Parameter*>(p)->detach();}
  bool isBusesLayoutSupported(const BusesLayout& layout)const override{return engine&&engine->checkBusesLayoutSupported(layout);}
  void prepareToPlay(double rate,int block)override{
-  diag=juce::SystemStats::getEnvironmentVariable("ZAURO_ROOM_DIAG","0").getIntValue();
+  diag=juce::SystemStats::getEnvironmentVariable("ZAURO_ROOM_DIAG","8").getIntValue();
   lastProcessedRoom=-1;releaseResources();if(!engine||!engine->setBusesLayout(getBusesLayout()))return;
   engine->setRateAndBufferSizeDetails(rate,block);engine->prepareToPlay(rate,block);
   const int current=center?jlimit(0,5,roundToInt(center->getValue()*5.0f)):1;
@@ -163,7 +164,9 @@ public:
   if(target)rearPredictor.prepare(rate,block,out,moduleDirectory().getSiblingFile("LateRear"));
   destinationB.reset();
   if(target && diag>=4 && prepareRenderer(1,3,rate,block,true)!=959) destinationB.reset();
-  handoff.prepare(destinationB.get(),standby.getNumChannels(),block,diag);
+  if(target && diag>=8 && prepareRenderer(1,3,rate,block,0)!=959)destinationA.reset();
+  fixedRoomTransition.prepare(diag>=8?destinationA.get():nullptr,destinationB.get(),standby.getNumChannels(),block,diag);
+  handoff.prepare(diag<8?destinationB.get():nullptr,standby.getNumChannels(),block,diag);
   levels.reset();
   if(target && delays[0]>=0 && delays[1]==959 && padding>=block && renderers[0])warm.start(*renderers[0],standby.getNumChannels(),block,padding);
   fixedHistory.clear();writeIndex=0;
@@ -198,6 +201,7 @@ public:
    renderMusic(audio,midi);
   }
   const auto& dry=earlyMusic?saved:audio;
+  fixedRoomTransition.feed(dry,room,target && music,engine->getParameters(),ambience?&ambience->inner:nullptr,center?&center->inner:nullptr,midi);
   handoff.advance(dry,room,music,engine->getParameters(),ambience?&ambience->inner:nullptr,center?&center->inner:nullptr,midi);
   const bool calibrated=music && wetLevel && wetLevel->getValue()>.999f && muteControl && muteControl->getValue()<.001f && soloControl && soloControl->getValue()<.001f && volumeControl && std::abs(volumeControl->getValue()-.75f)<.0001f;
   if(target){
@@ -211,6 +215,7 @@ public:
    if(!earlyMusic)renderMusic(audio,midi);
    warm.blend(audio,getTotalNumOutputChannels(),delays[1]-delays[0],selected==1,activeMix);
    handoff.blend(audio,getTotalNumOutputChannels()-2);
+   fixedRoomTransition.mix(audio,getTotalNumOutputChannels()-2);
   if(target)rearPredictor.add(audio,getTotalNumOutputChannels()-2,room,music && (!wetLevel||wetLevel->getValue()>.999f),gatedMusic);
   late.add(audio,getTotalNumOutputChannels()-2);
    levels.apply(audio,getTotalNumOutputChannels()-2,n,energy,cross,music,gatedMusic && (room==2 || room==11));
@@ -246,12 +251,13 @@ public:
    if(pad>0 && ++writeIndex>=pad)writeIndex=0;
   }
   handoff.blend(audio,getTotalNumOutputChannels()-2);
+   fixedRoomTransition.mix(audio,getTotalNumOutputChannels()-2);
   if(target)rearPredictor.add(audio,getTotalNumOutputChannels()-2,room,music && (!wetLevel||wetLevel->getValue()>.999f),gatedMusic);
   late.add(audio,getTotalNumOutputChannels()-2);
   if(target)levels.apply(audio,getTotalNumOutputChannels()-2,n,energy,cross,music,gatedMusic && (room==2 || room==11));
    if(target)entry.add(audio,getTotalNumOutputChannels()-2);
  }
- void releaseResources()override{warm.stop(); if(destinationB){destinationB->releaseResources();destinationB.reset();}
+ void releaseResources()override{warm.stop(); if(destinationA){destinationA->releaseResources();destinationA.reset();} if(destinationB){destinationB->releaseResources();destinationB.reset();}
   for(auto& renderer:renderers){if(renderer)renderer->releaseResources();renderer.reset();}
   if(ready)engine->releaseResources();ready=false;
  }
