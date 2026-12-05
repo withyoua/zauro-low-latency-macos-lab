@@ -1,0 +1,105 @@
+name: Validate grouped Ambience and original editor
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned inputs
+        env:
+          ROOM_TEST_INPUTS: ${{ secrets.ROOM_TEST_INPUTS }}
+        run: |
+          curl -fsSL --retry 2 "$ROOM_TEST_INPUTS" -o "$RUNNER_TEMP/in.tar"
+          echo "117d559e8cafc5968c5fe8ed6a22bf2293431b0cf94a66338b20ae7c2ba60119  $RUNNER_TEMP/in.tar" | shasum -a 256 -c -
+          tar -xf "$RUNNER_TEMP/in.tar"
+      - name: Build and package
+        env:
+          TRANSFER_KEY: ${{ secrets.MAC_PACKAGE_TRANSFER }}
+        run: |
+          bash r16/mac-build.sh > "$RUNNER_TEMP/build.log" 2>&1 || { tail -60 "$RUNNER_TEMP/build.log"; exit 1; }
+          mkdir -p transfer
+          pkgbuild --root "$PWD/staging" --install-location / --identifier audio.orbit.zauro.lowlatency.vst3 --version 0.4.1 transfer/installer.pkg
+          cp build-r16/WideRack_artefacts/Release/WideRack transfer/WideRack
+          shasum -a 256 transfer/installer.pkg
+          tar -czf "$RUNNER_TEMP/transfer.tgz" -C transfer .
+          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 100000 -pass env:TRANSFER_KEY -in "$RUNNER_TEMP/transfer.tgz" -out test-payload.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-test-payload
+          path: test-payload.enc
+          retention-days: 1
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Apple-Silicon, runner: macos-15, arch: arm64}
+          - {name: Rosetta, runner: macos-15, arch: x86_64}
+          - {name: Intel, runner: macos-15-intel, arch: x86_64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: encrypted-test-payload
+      - name: Open installer and reference inputs
+        env:
+          TRANSFER_KEY: ${{ secrets.MAC_PACKAGE_TRANSFER }}
+          ROOM_TEST_INPUTS: ${{ secrets.ROOM_TEST_INPUTS }}
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -pass env:TRANSFER_KEY -in test-payload.enc -out "$RUNNER_TEMP/transfer.tgz"
+          tar -xf "$RUNNER_TEMP/transfer.tgz"
+          curl -fsSL --retry 2 "$ROOM_TEST_INPUTS" -o "$RUNNER_TEMP/in.tar"
+          echo "117d559e8cafc5968c5fe8ed6a22bf2293431b0cf94a66338b20ae7c2ba60119  $RUNNER_TEMP/in.tar" | shasum -a 256 -c -
+          tar -xf "$RUNNER_TEMP/in.tar"
+          mkdir -p stock proof
+          tar -xf vendor/engine-0.4.1.tgz -C stock
+          codesign --force --sign - "stock/zAuro Pro 2D-3D Upmixer.vst3"
+          pkgutil --expand-full installer.pkg extracted
+          shasum -a 256 installer.pkg | tee proof/pkg.sha256
+          python3 -m venv "$RUNNER_TEMP/env"
+          "$RUNNER_TEMP/env/bin/pip" -q install numpy
+      - name: Prepare translated execution
+        if: matrix.name == 'Rosetta'
+        run: /usr/bin/arch -x86_64 /usr/bin/true || sudo /usr/sbin/softwareupdate --install-rosetta --agree-to-license
+      - name: Check installed payload at 48 kHz
+        env:
+          TEST_ARCH: ${{ matrix.arch }}
+          VECLIB_MAXIMUM_THREADS: 1
+        run: |
+          product=$(find "$PWD/extracted" -type d -name 'zAuro Pro 2D-3D Upmixer 0.4.1 Low Latency.vst3' -print -quit)
+          test -n "$product"
+          codesign --verify --deep --strict "$product"
+          "$RUNNER_TEMP/env/bin/python" r16/release_check.py "$TEST_ARCH" "$PWD/WideRack" "$product" "$PWD/stock/zAuro Pro 2D-3D Upmixer.vst3" "$PWD/proof" > "$RUNNER_TEMP/report.log" 2>&1 || { tail -35 "$RUNNER_TEMP/report.log"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          name: diagnostic-rack
+          run-id: 47526414010
+          github-token: ${{ github.token }}
+          path: qa
+      - name: Open diagnostic rack
+        run: tar -xzf qa/matrix-harness.tgz -C qa
+      - name: Check settled rear on both recordings
+        env:
+          TEST_ARCH: ${{ matrix.arch }}
+          TEST_ENV: ${{ matrix.name }}
+          VECLIB_MAXIMUM_THREADS: 1
+          OPENBLAS_NUM_THREADS: 1
+        run: |
+          product=$(find "$PWD/extracted" -type d -name 'zAuro Pro 2D-3D Upmixer 0.4.1 Low Latency.vst3' -print -quit)
+          codesign --verify --deep --strict "$product"
+          "$RUNNER_TEMP/env/bin/python" -u r16/room_music.py "$PWD/qa/WideRack" "$PWD/stock/zAuro Pro 2D-3D Upmixer.vst3" "$product" "$PWD/proof"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.name }}
+          path: |
+            proof/release-check.json
+            proof/pkg.sha256
+            proof/music.csv
+            proof/music-summary.json

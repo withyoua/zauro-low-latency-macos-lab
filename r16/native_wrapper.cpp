@@ -66,6 +66,13 @@ public:
  void resized()override{if(child)child->setBounds(getLocalBounds());}
  void componentMovedOrResized(Component& c,bool,bool resized)override{if(resized)setSize(c.getWidth(),c.getHeight());}
 };
+// The original stereo Music render groups these settings at the quarter points.
+static int rearRoomForAmbience(float value) noexcept {
+    if (value < .25f) return 2;
+    if (value < .50f) return 6;
+    if (value < .75f) return 11;
+    return 14;
+}
 class NativeAll final:public AudioProcessor{
  std::unique_ptr<AudioPluginInstance> engine;
  EntryReflections entry; Parameter *volumeControl=nullptr,*muteControl=nullptr,*soloControl=nullptr;
@@ -148,7 +155,7 @@ public:
  ~NativeAll()override{warm.stop();for(auto* p:getParameters())static_cast<Parameter*>(p)->detach();}
  bool isBusesLayoutSupported(const BusesLayout& layout)const override{return engine&&engine->checkBusesLayoutSupported(layout);}
  void prepareToPlay(double rate,int block)override{
-  diag=juce::SystemStats::getEnvironmentVariable("ZAURO_ROOM_DIAG","8").getIntValue();
+  diag=juce::SystemStats::getEnvironmentVariable("ZAURO_ROOM_DIAG","0").getIntValue();
   lastProcessedRoom=-1;releaseResources();if(!engine||!engine->setBusesLayout(getBusesLayout()))return;
   engine->setRateAndBufferSizeDetails(rate,block);engine->prepareToPlay(rate,block);
   const int current=center?jlimit(0,5,roundToInt(center->getValue()*5.0f)):1;
@@ -190,7 +197,7 @@ public:
   ScopedNoDenormals denormals;
   const bool music=selected==1 && modes[1]==3 && (!bypass || bypass->getValue()<.5f) && (!gate || gate->getValue()<.001f);
   const bool gatedMusic=target && selected==1 && modes[1]==3 && (!bypass||bypass->getValue()<.5f) && gate && gate->getValue()>=.5f && wetLevel && wetLevel->getValue()>.999f;
-  const int room=ambience?roundToInt(ambience->getValue()*16):-1;
+  const int room=ambience?rearRoomForAmbience(ambience->getValue()):-1;
   double energy=0,cross=0;
   if(target){const auto*l=audio.getReadPointer(0);const auto*r=audio.getReadPointer(1);
    for(int i=0;i<n;++i){energy+=double(l[i])*l[i]+double(r[i])*r[i];cross+=2.*double(l[i])*r[i];}}
@@ -210,7 +217,7 @@ public:
    rearPredictor.feed(dry,analyzeLong,analyzeLong && !gatedMusic);
   }
   if(warm.active())warm.submit(dry,midi,engine->getParameters(),center?&center->inner:nullptr,modes[0]/5.f);
-  late.process(dry,ambience?roundToInt(ambience->getValue()*16):-1, selected==1 && modes[1]==3 && (!gate||gate->getValue()<0.001f) && (!wetLevel||wetLevel->getValue()>0.999f));
+  late.process(dry,room, selected==1 && modes[1]==3 && (!gate||gate->getValue()<0.001f) && (!wetLevel||wetLevel->getValue()>0.999f));
   if(target)entry.feed(dry,room,calibrated && !late.detectedGap());
   if(warm.active()){
    if(!earlyMusic)renderMusic(audio,midi);
