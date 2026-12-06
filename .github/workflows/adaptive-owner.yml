@@ -1,0 +1,67 @@
+name: Adaptive Universal installer
+on:
+  push:
+    branches: [build/adaptive-owner-mac]
+    paths: [.github/workflows/adaptive-owner.yml, ci-inputs/adapter.enc, ci-inputs/dependency.enc]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 48
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile, package and check the installed payload
+        env:
+          TRANSFER_KEY: ${{ secrets.MAC_PACKAGE_TRANSFER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/check"
+          cd "$RUNNER_TEMP/check"
+          for file in dependency adapter; do
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -pass env:TRANSFER_KEY -in "$GITHUB_WORKSPACE/ci-inputs/$file.enc" -out "$file.tgz"
+            tar -xzf "$file.tgz"
+          done
+          trap 'openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -pass env:TRANSFER_KEY -in "$RUNNER_TEMP/build.log" -out "$GITHUB_WORKSPACE/diagnostic.enc"' EXIT
+          bash run.sh > "$RUNNER_TEMP/build.log" 2>&1
+          tar -czf "$RUNNER_TEMP/result.tgz" transfer
+          openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -pass env:TRANSFER_KEY -in "$RUNNER_TEMP/result.tgz" -out "$GITHUB_WORKSPACE/installer.enc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: encrypted-mac-build
+          path: |
+            diagnostic.enc
+            installer.enc
+          retention-days: 2
+  intel:
+    needs: build
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: encrypted-mac-build
+      - name: Test the package on Intel
+        env:
+          TRANSFER_KEY: ${{ secrets.MAC_PACKAGE_TRANSFER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -pass env:TRANSFER_KEY -in installer.enc -out "$RUNNER_TEMP/in.tgz"
+          tar -xzf "$RUNNER_TEMP/in.tgz"
+          cd transfer
+          trap 'openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -pass env:TRANSFER_KEY -in "$RUNNER_TEMP/intel.log" -out "$GITHUB_WORKSPACE/intel-log.enc"' EXIT
+          bash check-intel.sh > "$RUNNER_TEMP/intel.log" 2>&1
+          tar -czf "$RUNNER_TEMP/intel.tgz" proof/intel/results.json proof/intel/editor.txt
+          openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -pass env:TRANSFER_KEY -in "$RUNNER_TEMP/intel.tgz" -out "$GITHUB_WORKSPACE/intel.enc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: encrypted-intel-check
+          path: |
+            intel-log.enc
+            intel.enc
+          retention-days: 2
+
