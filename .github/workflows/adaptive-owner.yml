@@ -24,7 +24,15 @@ jobs:
             tar -xzf "$file.tgz"
           done
           trap 'openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -pass env:TRANSFER_KEY -in "$RUNNER_TEMP/build.log" -out "$GITHUB_WORKSPACE/diagnostic.enc"' EXIT
-          bash run.sh > "$RUNNER_TEMP/build.log" 2>&1
+          rc=0
+          bash run.sh > "$RUNNER_TEMP/build.log" 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            if [ -s transfer/installer.pkg ]; then
+              tar -czf "$RUNNER_TEMP/intermediate.tgz" transfer/installer.pkg transfer/WideRack transfer/validate.py transfer/reference.xml transfer/check-intel.sh
+              openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -pass env:TRANSFER_KEY -in "$RUNNER_TEMP/intermediate.tgz" -out "$GITHUB_WORKSPACE/unverified.enc"
+            fi
+            exit "$rc"
+          fi
           tar -czf "$RUNNER_TEMP/result.tgz" transfer
           openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -pass env:TRANSFER_KEY -in "$RUNNER_TEMP/result.tgz" -out "$GITHUB_WORKSPACE/installer.enc"
       - uses: actions/upload-artifact@v4
@@ -34,6 +42,7 @@ jobs:
           path: |
             diagnostic.enc
             installer.enc
+            unverified.enc
           retention-days: 2
   intel:
     needs: build
