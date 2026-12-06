@@ -1,0 +1,35 @@
+name: Install exact Universal package on clean macOS
+on:
+  push:
+    branches: [build/adaptive-owner-mac]
+    paths: [.github/workflows/mac-install-accept.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  install:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: encrypted-mac-build
+          github-token: ${{ github.token }}
+          run-id: 47630842147
+      - name: Install and open the editor from the system VST3 directory
+        env:
+          TRANSFER_KEY: ${{ secrets.MAC_PACKAGE_TRANSFER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -pass env:TRANSFER_KEY -in installer.enc -out "$RUNNER_TEMP/result.tgz"
+          tar -xzf "$RUNNER_TEMP/result.tgz"
+          cd transfer
+          echo "943a31e64088b6aefca115cc06b947aa1f0c199f7b084ff2efc850d5c2b69be9  installer.pkg" | shasum -a 256 -c -
+          sudo /usr/sbin/installer -pkg installer.pkg -target /
+          pkgutil --pkg-info audio.orbit.zauro.lowlatency.vst3
+          plug="/Library/Audio/Plug-Ins/VST3/zAuro Pro 2D-3D Upmixer 0.4.1 Low Latency.vst3"
+          codesign --verify --deep --strict "$plug"
+          /usr/bin/arch -arm64 ./WideRack "$plug" --editor "$RUNNER_TEMP/installed-editor.txt"
+          echo "Installed VST3 passed its editor ownership check."
+
